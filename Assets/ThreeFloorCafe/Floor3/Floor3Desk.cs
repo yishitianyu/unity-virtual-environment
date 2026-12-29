@@ -93,7 +93,7 @@ public sealed class Floor3Desk : MonoBehaviour
         return true;
     }
 
-    void Close() => Leave(false);
+    public void Close() => Leave(false);
 
     void Leave(bool nextStation)
     {

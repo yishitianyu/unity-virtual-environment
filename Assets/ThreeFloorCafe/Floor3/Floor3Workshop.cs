@@ -35,6 +35,11 @@ public sealed class Floor3Workshop : MonoBehaviour
 
     public void NewOrder() => checkedMachine = null;
 
+    public void SetToolVisible(bool visible)
+    {
+        if (Equipped != Tool.None) Held.gameObject.SetActive(visible);
+    }
+
     public bool Ready(Machine machine)
     {
         if (Problem != Incident.None) return false;

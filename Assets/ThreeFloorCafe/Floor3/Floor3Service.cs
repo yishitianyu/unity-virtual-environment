@@ -50,11 +50,24 @@ public sealed class Floor3Service : MonoBehaviour
         bool use = (Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame) || (trigger && !triggerHeld);
         triggerHeld = trigger;
         Vector3 position = actor.position;
-        float height = transform.InverseTransformPoint(position).y;
-        onFloor = height > -.28f && height < 2.45f;
-        if (onFloor) customers.Tick(Time.deltaTime);
+        Vector3 room = transform.InverseTransformPoint(position);
+        bool inside = room.y > -.28f && room.y < 2.45f && Mathf.Abs(room.x) < 4.95f && Mathf.Abs(room.z) < 3;
+        if (onFloor != inside)
+        {
+            onFloor = inside;
+            // Keep the order and held items here while the player serves another floor.
+            customers.gameObject.SetActive(inside);
+            if (carried) carried.SetActive(inside);
+            workshop.SetToolVisible(inside);
+        }
         entrance.Advance(position, Time.deltaTime);
         booth.Advance(position, Time.deltaTime);
+        if (!onFloor)
+        {
+            if (desk.IsOpen) desk.Close();
+            return;
+        }
+        customers.Tick(Time.deltaTime);
         Action action = Nearby(position);
         if (workshop.Tick(actor, xr, action == Action.Coffee && nearbyMachine == workshop.FailedMachine))
             Notify("Service complete. Tool returned. Resume here.");
@@ -246,14 +259,11 @@ public sealed class Floor3Service : MonoBehaviour
 
     void OnGUI()
     {
-        if (desk.IsOpen) return;
-        if (onFloor)
-        {
-            GUI.Box(new Rect(15,Screen.height-47,300,31),
-                "Tips  $" + customers.Tips + "     /     Served  " + customers.Served + "     /     Left  " + customers.Missed);
-            if (customers.Carrying)
-                GUI.Box(new Rect(Screen.width/2f-225,46,450,30),"Tray   /   " + customers.Plated + "     -     Serve at the shared table");
-        }
+        if (!onFloor || desk.IsOpen) return;
+        GUI.Box(new Rect(15,Screen.height-47,300,31),
+            "Tips  $" + customers.Tips + "     /     Served  " + customers.Served + "     /     Left  " + customers.Missed);
+        if (customers.Carrying)
+            GUI.Box(new Rect(Screen.width/2f-225,46,450,30),"Tray   /   " + customers.Plated + "     -     Serve at the shared table");
         var order = desk.Order;
         if (order.Active || workshop.Equipped != Tool.None)
         {

@@ -60,7 +60,9 @@ public static class ThreeFloorBuilder
         for (int f = 1; f <= 2; f++)
         {
             Rail(shared, "LandingFront_" + f, new Vector3(4.1f, f * 3.2f + 1, -2.98f), new Vector3(7.1f, f * 3.2f + 1, -2.98f));
-            Rail(shared, "LandingVoid_" + f, new Vector3(4.1f, f * 3.2f + 1, -2.1f), new Vector3(5.75f, f * 3.2f + 1, -2.1f));
+            // Floor 2 needs an opening at the start of the next flight.
+            float railStart = f == 1 ? 5.42f : 4.1f;
+            Rail(shared, "LandingVoid_" + f, new Vector3(railStart, f * 3.2f + 1, -2.1f), new Vector3(5.75f, f * 3.2f + 1, -2.1f));
         }
         Rail(shared, "TopSide", new Vector3(7.12f, 7.4f, -2.98f), new Vector3(7.12f, 7.4f, -2.1f));
         Box(shared, "Foundation", new Vector3(1.5f, -.32f, 0), new Vector3(12, .24f, 7), frame);

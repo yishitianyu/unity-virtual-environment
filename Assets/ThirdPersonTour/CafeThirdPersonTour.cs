@@ -15,8 +15,9 @@ public class CafeThirdPersonTour : MonoBehaviour
     {
         if (UnityEngine.XR.XRSettings.isDeviceActive || FindAnyObjectByType<CafeThirdPersonTour>()) return;
         var floor = GameObject.Find("Floor3");
-        // The Floor2 work scene can be played independently of the full building.
+        // Each floor's work scene also supports the tour on its own.
         if (!floor) floor = GameObject.Find("Floor2");
+        if (!floor) floor = GameObject.Find("Floor1");
         if (!floor) return;
         var visitor = new GameObject("Third Person Visitor");
         visitor.transform.position = floor.transform.TransformPoint(new Vector3(0, .1f, -1.8f));
