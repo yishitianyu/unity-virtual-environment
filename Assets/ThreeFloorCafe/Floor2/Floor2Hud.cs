@@ -1,6 +1,5 @@
 using UnityEngine;
 using UnityEngine.UI;
-using UnityEngine.XR;
 
 // One camera-facing canvas, scaled to the smaller viewport dimension for narrow Game views.
 internal sealed class Floor2Hud
@@ -49,6 +48,7 @@ internal sealed class Floor2Hud
         detail = Label(result, "Rating", 0, -62, 830, 25, Mint);
         var button = Panel(result, "Continue", 0, -143, 690, 72, Gold);
         advance = Label(button.transform, "Action", 0, 0, 670, 31, Pine);
+        CafeRig.DrawPanel(root);
     }
 
     static RectTransform Box(Transform parent, string name, float x, float y, float w, float h)
@@ -120,14 +120,14 @@ internal sealed class Floor2Hud
         detail.text = !won ? "Retry this level. Earlier stars are safe."
             : final ? $"Floor 2 total     {total} / 9 stars"
             : $"Stars earned     {rating} / 3      |      Total     {total} / 9";
-        string key = XRSettings.isDeviceActive ? "Trigger" : "[E]";
+        string key = CafeRig.VR ? "Trigger" : "[E]";
         advance.text = key + "    " + (!won ? "Retry level " + target : final ? "Play again" : "Start level " + (target + 1));
     }
 
     public void Follow(Camera camera)
     {
         if (!root.gameObject.activeSelf) return;
-        bool xr = XRSettings.isDeviceActive;
+        bool xr = CafeRig.VR;
         float depth = Mathf.Max(.65f, camera.nearClipPlane + .08f);
         float half = depth * Mathf.Tan(camera.fieldOfView * Mathf.Deg2Rad * .5f);
         float scale = half * Mathf.Min(xr ? .00125f : .002f, camera.aspect * .00191f);

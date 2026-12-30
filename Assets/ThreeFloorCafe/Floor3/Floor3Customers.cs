@@ -83,10 +83,10 @@ public sealed class Floor3Customers : MonoBehaviour
         tray.gameObject.SetActive(true);
     }
 
-    public void Hold(Transform actor,bool xr)
+    public void Hold(Transform actor)
     {
-        var offset = xr ? new Vector3(.14f,-.32f,.54f) : new Vector3(.29f,1,.38f);
-        tray.SetPositionAndRotation(actor.TransformPoint(offset), Quaternion.Euler(0,actor.eulerAngles.y,0));
+        var point = CafeRig.VR ? CafeRig.CarryPoint(actor) : actor.TransformPoint(.29f,1,.38f);
+        tray.SetPositionAndRotation(point, Quaternion.Euler(0,actor.eulerAngles.y,0));
     }
 
     public string Serve(Floor3Guest guest)
@@ -94,6 +94,7 @@ public sealed class Floor3Customers : MonoBehaviour
         if (!Carrying || guest.State != Phase.Ordering) return "No delivery pending";
         if (guest.Drink != drink)
         {
+            CafeSound.Play(CafeSound.Cue.Reject, guest.transform.position);
             guest.Reject();
             return "Wrong drink! " + guest.Number + " wants " + guest.Ticket + "  (-12s)";
         }
@@ -110,6 +111,7 @@ public sealed class Floor3Customers : MonoBehaviour
         meal.localRotation = Quaternion.Euler(0,180*guest.Seat,0);
         tray.gameObject.SetActive(false);
         guest.React(guest.Number+"   /   "+medal+"   +$"+amount, reply, meal.gameObject);
+        CafeSound.Play(CafeSound.Cue.Serve, guest.transform.position);
         Tips += amount;
         Served++;
         return reply + "    " + medal + "   +$" + amount;

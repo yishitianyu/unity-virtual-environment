@@ -1,6 +1,8 @@
 using UnityEngine;
+#if !CAFE_VR_ONLY
 using UnityEngine.InputSystem;
-using UnityEngine.XR;
+#endif
+using UnityEngine.UI;
 using Machine = Floor3Coffee.Machine;
 using Tool = Floor3Workshop.Tool;
 using Incident = Floor3Workshop.Incident;
@@ -11,76 +13,79 @@ public sealed class Floor3Service : MonoBehaviour
     public Floor3SlidingDoor entrance, booth;
     public Transform machine, collection, cupReturn, plateReturn;
     public GameObject emptyCup, espresso, usedCup, usedPlate;
-    public UnityEngine.UI.Text machineDisplay;
+    public Text machineDisplay;
 
     public Floor3Desk desk;
     public Floor3Workshop workshop;
     public Floor3Customers customers;
     enum Action { None, Entrance, Booth, Coffee, Cups, Plates, Library, Tools }
     Machine nearbyMachine;
+#if !CAFE_VR_ONLY
     Transform visitor;
+#endif
     GameObject carried;
-    bool triggerHeld, gripHeld;
+    Text status, hint;
     bool onFloor;
     int sorted;
     string message, prompt;
     float until;
 
-    static bool Pressed(InputFeatureUsage<bool> button)
+    void SetOnFloor(bool inside)
     {
-        return (InputDevices.GetDeviceAtXRNode(XRNode.RightHand).TryGetFeatureValue(button, out bool right) && right)
-            || (InputDevices.GetDeviceAtXRNode(XRNode.LeftHand).TryGetFeatureValue(button, out bool left) && left);
+        if (!inside && desk.IsOpen) desk.Close();
+        if (onFloor == inside && customers.gameObject.activeSelf == inside) return;
+        onFloor = inside;
+        // Keep the order and held items here while the player serves another floor.
+        customers.gameObject.SetActive(inside);
+        if (carried) carried.SetActive(inside);
+        workshop.SetToolVisible(inside);
     }
 
     void Update()
     {
-        bool xr = XRSettings.isDeviceActive;
-        if (!xr && !visitor)
+        bool xr = CafeRig.VR;
+        Transform actor = CafeRig.Tracking && Camera.main ? Camera.main.transform : null;
+        bool use = CafeRig.Use;
+        bool collect = CafeRig.Grip;
+#if !CAFE_VR_ONLY
+        if (DiningPresentation.Guided)
         {
-            var player = GameObject.Find("Third Person Visitor");
-            if (player) visitor = player.transform;
-        }
-        Transform actor = xr && Camera.main ? Camera.main.transform : visitor;
-        if (!actor) return;
-
-        bool trigger = xr && Pressed(UnityEngine.XR.CommonUsages.triggerButton);
-        bool grip = xr && Pressed(UnityEngine.XR.CommonUsages.gripButton);
-        bool collect = (Keyboard.current != null && Keyboard.current.fKey.wasPressedThisFrame) || (grip && !gripHeld);
-        gripHeld = grip;
-        bool use = (Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame) || (trigger && !triggerHeld);
-        triggerHeld = trigger;
-        Vector3 position = actor.position;
-        Vector3 room = transform.InverseTransformPoint(position);
-        bool inside = room.y > -.28f && room.y < 2.45f && Mathf.Abs(room.x) < 4.95f && Mathf.Abs(room.z) < 3;
-        if (onFloor != inside)
-        {
-            onFloor = inside;
-            // Keep the order and held items here while the player serves another floor.
-            customers.gameObject.SetActive(inside);
-            if (carried) carried.SetActive(inside);
-            workshop.SetToolVisible(inside);
-        }
-        entrance.Advance(position, Time.deltaTime);
-        booth.Advance(position, Time.deltaTime);
-        if (!onFloor)
-        {
-            if (desk.IsOpen) desk.Close();
+            SetOnFloor(false);
             return;
         }
+        if (!xr)
+        {
+            if (!visitor)
+            {
+                var player = GameObject.Find("Third Person Visitor");
+                if (player) visitor = player.transform;
+            }
+            actor = visitor;
+            use = Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame;
+            collect = Keyboard.current != null && Keyboard.current.fKey.wasPressedThisFrame;
+        }
+#endif
+        if (!actor) { SetOnFloor(false); return; }
+        Vector3 position = actor.position;
+        Vector3 room = transform.InverseTransformPoint(position);
+        SetOnFloor(room.y > -.28f && room.y < 2.45f && Mathf.Abs(room.x) < 4.95f && Mathf.Abs(room.z) < 3);
+        entrance.Advance(position, Time.deltaTime);
+        booth.Advance(position, Time.deltaTime);
+        if (!onFloor) return;
         customers.Tick(Time.deltaTime);
         Action action = Nearby(position);
-        if (workshop.Tick(actor, xr, action == Action.Coffee && nearbyMachine == workshop.FailedMachine))
+        if (workshop.Tick(actor, action == Action.Coffee && nearbyMachine == workshop.FailedMachine))
             Notify("Service complete. Tool returned. Resume here.");
         workshop.UpdateIndicators(desk.Order);
         if (desk.IsOpen)
         {
-            desk.HandleInput(use, collect, xr);
+            desk.HandleInput(use, collect);
             return;
         }
         if (workshop.Working) return;
         if (customers.Carrying)
         {
-            customers.Hold(actor,xr);
+            customers.Hold(actor);
             var guest = customers.Nearby(position);
             if (guest && !(collect && action == Action.Coffee))
             {
@@ -131,8 +136,7 @@ public sealed class Floor3Service : MonoBehaviour
         if (use) Interact(action, actor);
         if (carried)
         {
-            Vector3 offset = xr ? new Vector3(.2f,-.32f,.45f) : new Vector3(.29f,1,.27f);
-            carried.transform.position = actor.TransformPoint(offset);
+            carried.transform.position = xr ? CafeRig.CarryPoint(actor) : actor.TransformPoint(.29f,1,.27f);
         }
     }
 
@@ -193,7 +197,11 @@ public sealed class Floor3Service : MonoBehaviour
                 var door = action == Action.Entrance ? entrance : booth;
                 if (!door.IsOpen && desk.CheckFault(actor, door)) break;
                 if (!door.Toggle(actor.position)) Notify("Step out of the doorway first");
-                else if (door == booth && door.IsOpen) desk.VisitedBooth = true;
+                else
+                {
+                    CafeSound.Play(CafeSound.Cue.Door, door.transform.position);
+                    if (door == booth && door.IsOpen) desk.VisitedBooth = true;
+                }
                 break;
             case Action.Coffee:
                 if (carried) { Notify("Return the tableware first"); break; }
@@ -257,27 +265,77 @@ public sealed class Floor3Service : MonoBehaviour
 
     void Notify(string text) { message = text; until = Time.time + 1.6f; }
 
-    void OnGUI()
+    string Stats => "Tips  $" + customers.Tips + "     /     Served  " + customers.Served + "     /     Left  " + customers.Missed;
+
+    string CurrentTask()
     {
-        if (!onFloor || desk.IsOpen) return;
-        GUI.Box(new Rect(15,Screen.height-47,300,31),
-            "Tips  $" + customers.Tips + "     /     Served  " + customers.Served + "     /     Left  " + customers.Missed);
-        if (customers.Carrying)
-            GUI.Box(new Rect(Screen.width/2f-225,46,450,30),"Tray   /   " + customers.Plated + "     -     Serve at the shared table");
+        if (customers.Carrying) return "Tray   /   " + customers.Plated + "     -     Serve at the shared table";
         var order = desk.Order;
-        if (order.Active || workshop.Equipped != Tool.None)
-        {
-            string task = order.Active ? order.Drink.Name + "   /   " + Floor3Coffee.Stations[(int)order.Required] : "Window rack";
-            if (workshop.Problem != Incident.None) task += "   /   " + (workshop.Problem == Incident.Fire ? "FIRE" : "JAM") + " - " + workshop.Needed;
-            if (workshop.Equipped != Tool.None) task += "   /   Holding: " + workshop.Equipped;
-            GUI.Box(new Rect(Screen.width/2f - 245, 46, 490, 30), task);
-        }
+        if (!order.Active && workshop.Equipped == Tool.None) return "";
+        string task = order.Active ? order.Drink.Name + "   /   " + Floor3Coffee.Stations[(int)order.Required] : "Window rack";
+        if (workshop.Problem != Incident.None) task += "   /   " + (workshop.Problem == Incident.Fire ? "FIRE" : "JAM") + " - " + workshop.Needed;
+        if (workshop.Equipped != Tool.None) task += "   /   Holding: " + workshop.Equipped;
+        return task;
+    }
+
+    string Instruction()
+    {
         string line = prompt;
         if (carried) line += carried == usedCup ? "    Carrying cup" : "    Carrying plate";
         if (Time.time < until) line = message;
         if (workshop.Working)
             line = (workshop.Problem == Incident.Fire ? "Extinguishing " : "Repairing ") + Mathf.RoundToInt(100*workshop.Progress) + "%";
-        if (string.IsNullOrWhiteSpace(line)) return;
-        GUI.Box(new Rect(Screen.width / 2f - 230, Screen.height - 78, 460, 34), line);
+        return line;
+    }
+
+#if !CAFE_VR_ONLY
+    void OnGUI()
+    {
+        if (CafeRig.VR || DiningPresentation.Guided || !onFloor || desk.IsOpen) return;
+        GUI.Box(new Rect(15,Screen.height-47,300,31), Stats);
+        string task = CurrentTask();
+        if (task.Length > 0) GUI.Box(new Rect(Screen.width/2f - 245, 46, 490, 30), task);
+        string line = Instruction();
+        if (!string.IsNullOrWhiteSpace(line)) GUI.Box(new Rect(Screen.width / 2f - 230, Screen.height - 78, 460, 34), line);
+    }
+#endif
+
+    static Text Label(Transform view, float y)
+    {
+        var panel = new GameObject("Floor 3 prompt", typeof(Canvas), typeof(Image));
+        panel.GetComponent<Canvas>().renderMode = RenderMode.WorldSpace;
+        var rect = (RectTransform)panel.transform;
+        rect.SetParent(view, false);
+        rect.localPosition = new Vector3(0, y, .78f);
+        rect.localScale = Vector3.one * .00077f;
+        rect.sizeDelta = new Vector2(860, 76);
+        panel.GetComponent<Image>().color = new Color(.045f,.18f,.15f,.94f);
+        var text = new GameObject("Instructions", typeof(Text)).GetComponent<Text>();
+        text.rectTransform.SetParent(rect, false);
+        text.rectTransform.sizeDelta = new Vector2(842, 74);
+        text.font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+        text.fontSize = 25;
+        text.alignment = TextAnchor.MiddleCenter;
+        text.color = new Color(1, .96f, .83f);
+        CafeRig.DrawPanel(rect);
+        return text;
+    }
+
+    void LateUpdate()
+    {
+        bool show = CafeRig.Tracking && onFloor && !desk.IsOpen;
+        if (!status && !show) return;
+        if (!status)
+        {
+            status = Label(Camera.main.transform, .29f);
+            hint = Label(Camera.main.transform, -.29f);
+        }
+        status.transform.parent.gameObject.SetActive(show);
+        hint.transform.parent.gameObject.SetActive(show);
+        if (!show) return;
+        string task = CurrentTask();
+        status.text = task.Length == 0 ? Stats : Stats + "\n" + task;
+        string line = Instruction();
+        hint.text = string.IsNullOrWhiteSpace(line) ? "Visit the bookshelf for tasks and controls" : line;
     }
 }

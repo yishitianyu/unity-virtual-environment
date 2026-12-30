@@ -138,6 +138,7 @@ public sealed class Floor3Guest : MonoBehaviour
             if (seconds != shownSeconds || angry != (fraction <= .25f))
             {
                 shownSeconds = seconds;
+                if (!angry && fraction <= .25f) CafeSound.Play(CafeSound.Cue.Warning, transform.position);
                 angry = fraction <= .25f;
                 bubble.gameObject.SetActive(true);
                 heading.text = Number + (angry ? "   /   HURRY!   " : "    /    ") + seconds+"s";
