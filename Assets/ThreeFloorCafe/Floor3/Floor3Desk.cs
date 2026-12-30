@@ -1,5 +1,7 @@
 using UnityEngine;
+#if !CAFE_VR_ONLY
 using UnityEngine.InputSystem;
+#endif
 using UnityEngine.XR;
 
 // One modal at a time. The regular tour resumes when the book or workstation closes.
@@ -16,13 +18,15 @@ public sealed class Floor3Desk : MonoBehaviour
     Page page;
     Floor3Service service;
     Floor3Page ui;
-    Behaviour tour;
     Transform book;
     Vector3 rest;
     Camera view;
+#if !CAFE_VR_ONLY
+    Behaviour tour;
     Vector3 viewPosition;
     Quaternion viewRotation;
     Renderer avatar;
+#endif
     float began;
     int device;
     readonly int[] uses = new int[2];
@@ -35,9 +39,12 @@ public sealed class Floor3Desk : MonoBehaviour
     {
         if (ui == null) ui = new Floor3Page(transform);
         view = Camera.main;
+#if !CAFE_VR_ONLY
+        if (CafeRig.VR) return;
         tour = actor.GetComponent("CafeThirdPersonTour") as Behaviour;
         if (tour && tour.enabled) tour.enabled = false;
         else tour = null;
+#endif
     }
 
     public void ReadBook(Transform actor, bool readGuide)
@@ -45,6 +52,7 @@ public sealed class Floor3Desk : MonoBehaviour
         Open(actor);
         book = readGuide ? guide : tasks;
         rest = book.localPosition;
+#if !CAFE_VR_ONLY
         if (tour && view)
         {
             viewPosition = view.transform.position;
@@ -55,6 +63,7 @@ public sealed class Floor3Desk : MonoBehaviour
             view.transform.position = shelf.TransformPoint(0, 1.47f, -.91f);
             view.transform.LookAt(shelf.TransformPoint(0, 1.43f, 0));
         }
+#endif
         page = Page.Pull;
         began = Time.time;
     }
@@ -89,6 +98,7 @@ public sealed class Floor3Desk : MonoBehaviour
             broken[device] = true;
         }
         Open(actor);
+        CafeSound.Play(CafeSound.Cue.Fault, door.transform.position);
         Show(Page.Fault);
         return true;
     }
@@ -101,26 +111,33 @@ public sealed class Floor3Desk : MonoBehaviour
         {
             book.localPosition = rest;
             book = null;
+#if !CAFE_VR_ONLY
             if (tour && view) view.transform.SetPositionAndRotation(viewPosition, viewRotation);
             if (avatar) avatar.enabled = true;
+#endif
         }
         if (page == Page.Brew && !nextStation)
         {
             Order.Cancel();
             service.SetCoffee(false, "ESPRESSO");
         }
+#if !CAFE_VR_ONLY
         if (tour) tour.enabled = true;
         tour = null;
+#endif
         ui?.Hide();
         page = Page.Closed;
     }
 
     void OnDisable() { if (IsOpen) Close(); }
 
-    public void HandleInput(bool use, bool grip, bool xr)
+    public void HandleInput(bool use, bool grip)
     {
-        var keys = Keyboard.current;
-        if (grip || (keys != null && keys.escapeKey.wasPressedThisFrame)) { Close(); return; }
+#if !CAFE_VR_ONLY
+        var keys = CafeRig.VR ? null : Keyboard.current;
+        grip |= keys != null && keys.escapeKey.wasPressedThisFrame;
+#endif
+        if (grip) { Close(); return; }
         if (page == Page.Pull)
         {
             float fraction = Mathf.SmoothStep(0, 1, (Time.time - began) / .52f);
@@ -142,6 +159,7 @@ public sealed class Floor3Desk : MonoBehaviour
             {
                 broken[device] = false;
                 uses[device] = 0;
+                CafeSound.Play(CafeSound.Cue.Repair, view.transform.position);
                 Show(Page.Fixed);
                 return;
             }
@@ -149,12 +167,13 @@ public sealed class Floor3Desk : MonoBehaviour
 
         if (page == Page.Menu || page == Page.Score) ui.UpdateTickets(service.customers.Tickets);
         int motion = 0;
-        if (xr && InputDevices.GetDeviceAtXRNode(XRNode.RightHand).TryGetFeatureValue(UnityEngine.XR.CommonUsages.primary2DAxis, out Vector2 axis))
+        if (CafeRig.VR && InputDevices.GetDeviceAtXRNode(XRNode.RightHand).TryGetFeatureValue(UnityEngine.XR.CommonUsages.primary2DAxis, out Vector2 axis))
         {
             float direction = Mathf.Abs(axis.x) > Mathf.Abs(axis.y) ? axis.x : -axis.y;
             if (!stickHeld && Mathf.Abs(direction) > .6f) motion = direction > 0 ? 1 : -1;
             stickHeld = Mathf.Abs(direction) > .4f;
         }
+#if !CAFE_VR_ONLY
         if (keys != null)
         {
             if (keys.rightArrowKey.wasPressedThisFrame || keys.downArrowKey.wasPressedThisFrame) motion = 1;
@@ -166,6 +185,7 @@ public sealed class Floor3Desk : MonoBehaviour
                     if (keys[(Key)((int)Key.Digit1 + i)].wasPressedThisFrame) { Begin(i); return; }
             }
         }
+#endif
         ui.Input(motion, use);
     }
 
@@ -180,6 +200,9 @@ public sealed class Floor3Desk : MonoBehaviour
     void Step()
     {
         var current = Order.Required;
+        CafeSound.Play(current == Floor3Coffee.Machine.Grinder ? CafeSound.Cue.Grind :
+            !Order.Running && Order.Drink.Steps[Order.Step] == Floor3Coffee.Extraction ?
+            CafeSound.Cue.Brew : CafeSound.Cue.Confirm, service.workshop.machines[(int)current].position);
         Order.Advance(Time.timeAsDouble);
         if (Order.Finished) { Score(); return; }
         service.machineDisplay.text = Order.Running ? "BREWING" : "02  ESPRESSO";
@@ -190,6 +213,7 @@ public sealed class Floor3Desk : MonoBehaviour
     void Score()
     {
         bool burnt = Order.Rating == Floor3Coffee.Result.Burnt;
+        if (burnt) CafeSound.Play(CafeSound.Cue.Reject, service.machine.position);
         service.SetCoffee(!burnt, burnt ? "BURNT" : "READY");
         Show(Page.Score);
     }

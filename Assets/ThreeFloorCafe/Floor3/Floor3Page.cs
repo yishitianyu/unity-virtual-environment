@@ -1,9 +1,10 @@
 using System;
 using System.Collections.Generic;
 using UnityEngine;
+#if !CAFE_VR_ONLY
 using UnityEngine.InputSystem;
+#endif
 using UnityEngine.UI;
-using UnityEngine.XR;
 using Image = UnityEngine.UI.Image;
 using Text = UnityEngine.UI.Text;
 
@@ -38,10 +39,11 @@ public sealed class Floor3Page
         focus = 0;
         canvas = new GameObject("Floor 3 desk", typeof(Canvas)).GetComponent<Canvas>();
         canvas.sortingOrder = 100;
-        bool vr = XRSettings.isDeviceActive && camera;
+        bool vr = CafeRig.VR;
         if (vr)
         {
             canvas.renderMode = RenderMode.WorldSpace;
+            canvas.worldCamera = camera;
             canvas.transform.SetParent(camera.transform, false);
             canvas.transform.localPosition = Vector3.forward * .72f;
             canvas.transform.localScale = Vector3.one * .0008f;
@@ -71,7 +73,7 @@ public sealed class Floor3Page
         Label("COZY CAFE     /     03",52,12,245,42,19,Paper,true);
         Label(section,300,12,340,42,17,Gold,true,TextAnchor.MiddleCenter);
         Box(32,502,876,1,Tan);
-        Label(vr ? "Stick to select     /     Trigger to confirm     /     Grip to close" :
+        Label(vr ? "Right stick to select     /     Trigger to confirm     /     Grip to close" :
             "Click or use arrow keys     /     E to confirm     /     Esc to close",34,511,868,34,16,Muted,false,TextAnchor.MiddleCenter);
     }
 
@@ -116,6 +118,7 @@ public sealed class Floor3Page
         buttons.Add((Box(795,11,120,43,Ink),close));
         Label("Close   x",795,11,120,43,17,Paper,true,TextAnchor.MiddleCenter);
         Highlight();
+        if (CafeRig.VR) CafeRig.DrawPanel(canvas.transform);
     }
 
     void Highlight()
@@ -126,8 +129,9 @@ public sealed class Floor3Page
     public void Input(int direction,bool confirm)
     {
         if (direction != 0) focus = (focus + direction + buttons.Count) % buttons.Count;
-        var mouse = Mouse.current;
-        if (canvas.renderMode != RenderMode.WorldSpace && mouse != null &&
+#if !CAFE_VR_ONLY
+        var mouse = CafeRig.VR ? null : Mouse.current;
+        if (mouse != null &&
             (mouse.delta.ReadValue().sqrMagnitude > 0 || mouse.leftButton.wasPressedThisFrame))
         {
             for(int i=0;i<buttons.Count;i++)
@@ -138,6 +142,7 @@ public sealed class Floor3Page
                 break;
             }
         }
+#endif
         Highlight();
         if (confirm) buttons[focus].click();
     }
@@ -170,7 +175,7 @@ public sealed class Floor3Page
 
     public void Guide()
     {
-        bool vr=XRSettings.isDeviceActive;
+        bool vr=CafeRig.VR;
         string use=vr?"Trigger":"E", take=vr?"Grip":"F";
         Book("02","Field guide","Match the bubble. Take a tray after brewing. "+use+" serves it. "+take+" at a machine changes it. Fast, accurate orders earn more.");
         string[] headings={"01    Doors and books","02    Coffee bar","03    Table service","04    Tool rack by the window"};

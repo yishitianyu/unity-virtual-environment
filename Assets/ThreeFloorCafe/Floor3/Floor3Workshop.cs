@@ -51,6 +51,7 @@ public sealed class Floor3Workshop : MonoBehaviour
         else return true;
 
         FailedMachine = machine;
+        CafeSound.Play(CafeSound.Cue.Fault, machines[(int)machine].position);
         if (Problem == Incident.Fire)
         {
             Vector3 origin = machines[(int)machine].position;
@@ -96,7 +97,7 @@ public sealed class Floor3Workshop : MonoBehaviour
             Problem == Incident.Jam ? new Color(1,.75f,.18f) : new Color(.58f,1,.74f);
     }
 
-    public bool Tick(Transform actor, bool xr, bool inRange)
+    public bool Tick(Transform actor, bool inRange)
     {
         if (Working && !inRange)
         {
@@ -106,8 +107,9 @@ public sealed class Floor3Workshop : MonoBehaviour
         if (Problem == Incident.Fire) AnimateFire();
         if (Equipped == Tool.None) return false;
         var target = Held;
-        Vector3 grip = xr ? new Vector3(.24f,-.30f,.48f) : new Vector3(.34f,1f,.25f);
-        target.SetPositionAndRotation(actor.TransformPoint(grip), actor.rotation);
+        if (!CafeRig.VR) target.SetPositionAndRotation(actor.TransformPoint(.34f,1f,.25f), actor.rotation);
+        else if (CafeRig.TryHand(out var hand, out var facing)) target.SetPositionAndRotation(hand, facing);
+        else target.SetPositionAndRotation(CafeRig.CarryPoint(actor), actor.rotation);
         if (!Working) return false;
 
         Vector3 point = machines[(int)FailedMachine].position;
@@ -136,6 +138,7 @@ public sealed class Floor3Workshop : MonoBehaviour
         flames.gameObject.SetActive(false);
         smoke.gameObject.SetActive(false);
         spray.gameObject.SetActive(false);
+        CafeSound.Play(CafeSound.Cue.Repair, point);
         Problem = Incident.None;
         repairTime = 0;
         Take(Equipped);

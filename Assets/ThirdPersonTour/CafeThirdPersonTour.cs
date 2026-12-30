@@ -1,7 +1,9 @@
+#if !CAFE_VR_ONLY
 using UnityEngine;
 using UnityEngine.InputSystem;
 
 // Runtime-only visitor: leaves the modelling scene and prefabs unchanged.
+[DefaultExecutionOrder(-10)]
 public class CafeThirdPersonTour : MonoBehaviour
 {
     CharacterController controller;
@@ -10,10 +12,11 @@ public class CafeThirdPersonTour : MonoBehaviour
     float yaw, pitch = 18, gravity;
     Vector3 spawn;
     bool showHelp = true;
+    public float TourYaw { get; set; }
     [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
     static void Install()
     {
-        if (UnityEngine.XR.XRSettings.isDeviceActive || FindAnyObjectByType<CafeThirdPersonTour>()) return;
+        if (CafeRig.VR || FindAnyObjectByType<CafeThirdPersonTour>()) return;
         var floor = GameObject.Find("Floor3");
         // Each floor's work scene also supports the tour on its own.
         if (!floor) floor = GameObject.Find("Floor2");
@@ -42,14 +45,39 @@ public class CafeThirdPersonTour : MonoBehaviour
         view = Camera.main;
         if (!view) view = new GameObject("Tour Camera", typeof(Camera), typeof(AudioListener)).GetComponent<Camera>();
         view.fieldOfView = 65;
+        if (!FindAnyObjectByType<AudioListener>()) view.gameObject.AddComponent<AudioListener>();
+        var dining = FindAnyObjectByType<Floor2DiningService>();
+        if (dining) gameObject.AddComponent<DiningPresentation>().Room = dining;
+    }
+    public void ReturnToStart(Vector3 position)
+    {
+        spawn = position;
+        controller.enabled = false;
+        transform.SetPositionAndRotation(spawn, Quaternion.identity);
+        controller.enabled = true;
+        gravity = yaw = TourYaw = 0;
+        pitch = 18;
     }
     void Update()
     {
-        var keys = Keyboard.current; var mouse = Mouse.current;
+        // The desk disables this component while a panel owns Escape.
+        // Read the key before the desk can close and re-enable the visitor.
+        var keys = Keyboard.current;
+        if (!Application.isEditor && keys != null && keys.escapeKey.wasPressedThisFrame)
+        {
+            Application.Quit();
+            return;
+        }
+        if (DiningPresentation.Guided)
+        {
+            yaw = Mathf.MoveTowardsAngle(yaw, TourYaw, 76f * Time.deltaTime);
+            return;
+        }
+        var mouse = Mouse.current;
         if (keys == null) return;
         if (keys.hKey.wasPressedThisFrame) showHelp = !showHelp;
         if (keys.rKey.wasPressedThisFrame || transform.position.y < spawn.y - 12)
-        { controller.enabled = false; transform.position = spawn; controller.enabled = true; gravity = 0; yaw = 0; pitch = 18; }
+            ReturnToStart(spawn);
         if (mouse != null && mouse.rightButton.isPressed)
         { var delta = mouse.delta.ReadValue(); yaw += delta.x * .15f; pitch = Mathf.Clamp(pitch - delta.y * .15f,-15,65); }
         Vector2 axis = new Vector2((keys.dKey.isPressed?1:0)-(keys.aKey.isPressed?1:0), (keys.wKey.isPressed?1:0)-(keys.sKey.isPressed?1:0));
@@ -69,9 +97,14 @@ public class CafeThirdPersonTour : MonoBehaviour
         foreach (var hit in Physics.SphereCastAll(target,.12f,offset,distance,~0,QueryTriggerInteraction.Ignore))
             if (!hit.transform.IsChildOf(transform)) distance = Mathf.Min(distance, Mathf.Max(.35f,hit.distance-.12f));
         // Keep the room visible when a wall pushes the camera into the player.
-        silhouette.forceRenderingOff = distance < 1.65f;
+        silhouette.forceRenderingOff = DiningPresentation.Guided || distance < 1.65f;
         view.transform.position=target+offset*distance;
         view.transform.LookAt(target);
     }
-    void OnGUI() { if (!showHelp) return; GUI.Label(new Rect(15,15,700,30),"Third-person tour | WASD move | Right mouse drag: orbit | Shift: faster | Space: jump | R: reset | H: hide help"); }
+    void OnGUI()
+    {
+        if (!showHelp || DiningPresentation.Guided) return;
+        GUI.Box(new Rect(12, Screen.height * .5f - 41, 174, 81), "WASD move   /   RMB look\nE interact   /   F switch\nR reset   /   H hide help\nShift run   /   Space jump");
+    }
 }
+#endif

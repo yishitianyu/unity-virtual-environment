@@ -1,8 +1,9 @@
 using System;
 using UnityEngine;
+#if !CAFE_VR_ONLY
 using UnityEngine.InputSystem;
+#endif
 using UnityEngine.UI;
-using UnityEngine.XR;
 
 // Local service tickets are independent of the third-floor coffee workshop.
 [DefaultExecutionOrder(50)]
@@ -40,12 +41,19 @@ public sealed class Floor2DiningService : MonoBehaviour
     bool Finished => State == RoundState.Won || State == RoundState.TimedOut;
     Floor2Hud hud;
     int mistakes;
+#if !CAFE_VR_ONLY
     Transform visitor;
+    internal bool tourUse, tourSwitch;
+    internal void RestartService()
+    {
+        tourUse = tourSwitch = false;
+        BeginLevel(1);
+    }
+#endif
     Camera view;
     Text counterSign;
     int selected = -1;
     int cleared;
-    bool triggerHeld, gripHeld;
     string notice;
     float noticeUntil;
     static readonly Color Pine = new Color32(23, 69, 59, 255);
@@ -135,33 +143,29 @@ public sealed class Floor2DiningService : MonoBehaviour
         noticeUntil = Time.time + 2;
     }
 
-    static bool Pressed(InputFeatureUsage<bool> button)
-    {
-        foreach (var node in Hands)
-            if (InputDevices.GetDeviceAtXRNode(node).TryGetFeatureValue(button, out bool down) && down)
-                return true;
-        return false;
-    }
-
-    static readonly XRNode[] Hands = { XRNode.LeftHand, XRNode.RightHand };
-
     void Update()
     {
-        bool xr = XRSettings.isDeviceActive;
+        bool xr = CafeRig.VR;
         if (!view) view = Camera.main;
         if (!view) return;
-        if (!xr && !visitor)
+        Transform actor = CafeRig.Tracking ? view.transform : null;
+        bool use = CafeRig.Use;
+        bool cycle = CafeRig.Grip;
+#if !CAFE_VR_ONLY
+        if (!xr)
         {
-            var tour = FindAnyObjectByType<CafeThirdPersonTour>();
-            if (tour) visitor = tour.transform;
+            if (!visitor)
+            {
+                var tour = FindAnyObjectByType<CafeThirdPersonTour>();
+                if (tour) visitor = tour.transform;
+            }
+            actor = visitor;
+            var keys = Keyboard.current;
+            use = DiningPresentation.Guided ? tourUse : keys != null && keys.eKey.wasPressedThisFrame;
+            cycle = DiningPresentation.Guided ? tourSwitch : keys != null && keys.fKey.wasPressedThisFrame;
+            tourUse = tourSwitch = false;
         }
-        var actor = xr ? view.transform : visitor;
-        bool trigger = xr && Pressed(UnityEngine.XR.CommonUsages.triggerButton);
-        bool grip = xr && Pressed(UnityEngine.XR.CommonUsages.gripButton);
-        bool use = xr ? trigger && !triggerHeld : Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame;
-        bool cycle = xr ? grip && !gripHeld : Keyboard.current != null && Keyboard.current.fKey.wasPressedThisFrame;
-        triggerHeld = trigger;
-        gripHeld = grip;
+#endif
         Vector3 local = actor ? transform.InverseTransformPoint(actor.position) : Vector3.zero;
         bool inside = actor && local.y > -.25f && local.y < 2.6f && Mathf.Abs(local.x) < 4 && Mathf.Abs(local.z) < 3;
         hud.Visible = inside;
@@ -214,7 +218,7 @@ public sealed class Floor2DiningService : MonoBehaviour
         tray.gameObject.SetActive(!Finished && selected >= 0);
         if (!Finished && selected >= 0)
         {
-            tray.position = actor.TransformPoint(xr ? new Vector3(.12f, -.31f, .56f) : new Vector3(0, 1, .43f));
+            tray.position = xr ? CafeRig.CarryPoint(actor) : actor.TransformPoint(new Vector3(0, 1, .43f));
             tray.rotation = Quaternion.Euler(0, actor.eulerAngles.y, 0);
         }
     }
@@ -280,12 +284,14 @@ public sealed class Floor2DiningService : MonoBehaviour
         {
             case Stage.Calling:
                 State = RoundState.Playing;
+                CafeSound.Play(CafeSound.Cue.Confirm, table.place.position);
                 table.stage = Stage.Ordered;
                 Notify("Order taken  /  " + table.number + "  " + table.drink);
                 return;
             case Stage.OnTray:
                 if (tables[selected] != table)
                 {
+                    CafeSound.Play(CafeSound.Cue.Reject, table.place.position);
                     mistakes++;
                     AdvanceClock(MistakeCost);
                     Notify($"Wrong table   -{MistakeCost}s    /    Drink for {tables[selected].number}");
@@ -293,6 +299,7 @@ public sealed class Floor2DiningService : MonoBehaviour
                 }
                 table.cup.transform.SetParent(table.place, false);
                 table.cup.transform.localPosition = Vector3.zero;
+                CafeSound.Play(CafeSound.Cue.Serve, table.place.position);
                 table.stage = Stage.Dining;
                 table.diningLeft = 6;
                 SelectNext();

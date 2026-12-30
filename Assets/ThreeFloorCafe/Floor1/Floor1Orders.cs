@@ -1,7 +1,8 @@
 using UnityEngine;
+#if !CAFE_VR_ONLY
 using UnityEngine.InputSystem;
+#endif
 using UnityEngine.UI;
-using UnityEngine.XR;
 
 // Floor 1 only takes orders. Guests queue outside, sit, then leave through the stair door.
 [DefaultExecutionOrder(40)]
@@ -28,7 +29,9 @@ public sealed class Floor1Orders : MonoBehaviour
     Floor1Door door;
     Floor1Door stairDoor;
     Transform floor;
+#if !CAFE_VR_ONLY
     Transform visitor;
+#endif
     float spawnTimer;
     int level = 1;
     int taken;
@@ -37,7 +40,6 @@ public sealed class Floor1Orders : MonoBehaviour
     float patience = 55f;
     float spawnEvery = 7f;
     bool levelDone;
-    bool triggerHeld;
     string note = "Take the seated guests' orders.";
     Text hudTitle;
     Text hudScore;
@@ -69,16 +71,36 @@ public sealed class Floor1Orders : MonoBehaviour
 
     void Update()
     {
-        bool xr = XRSettings.isDeviceActive;
-        if (!xr && !visitor)
+        Transform actor = CafeRig.Tracking && Camera.main ? Camera.main.transform : null;
+#if !CAFE_VR_ONLY
+        if (!CafeRig.VR)
         {
-            CafeThirdPersonTour tour = FindAnyObjectByType<CafeThirdPersonTour>();
-            if (tour) visitor = tour.transform;
+            if (!visitor)
+            {
+                var tour = FindAnyObjectByType<CafeThirdPersonTour>();
+                if (tour) visitor = tour.transform;
+            }
+            actor = visitor;
         }
-        Transform actor = xr && Camera.main ? Camera.main.transform : visitor;
-        bool trigger = xr && Pressed();
-        bool use = xr ? trigger && !triggerHeld : Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame;
-        triggerHeld = trigger;
+#endif
+        // Include the front platform and both handles, but not the stair flight.
+        Vector3 p = actor ? floor.InverseTransformPoint(actor.position) : Vector3.zero;
+        bool playerAtStair = p.x > 2.5f && p.x < 5f && Mathf.Abs(p.z + 2.45f) < .65f;
+        bool inside = actor && !DiningPresentation.Guided && p.y > -.3f && p.y < 2.6f &&
+            (playerAtStair || (Mathf.Abs(p.x) < 4f && Mathf.Abs(p.z) < 3f) ||
+             (Mathf.Abs(p.x) < 1.3f && p.z <= -3f && p.z > -6.6f));
+        if (hudRoot.gameObject.activeSelf != inside)
+        {
+            hudRoot.gameObject.SetActive(inside);
+            foreach (var guest in guests)
+                if (guest.State != Floor1Guest.Phase.Away) guest.gameObject.SetActive(inside);
+        }
+        if (!inside) return;
+
+        bool use = CafeRig.Use;
+#if !CAFE_VR_ONLY
+        if (!CafeRig.VR) use = Keyboard.current != null && Keyboard.current.eKey.wasPressedThisFrame;
+#endif
 
         bool customerAtFront = false;
         bool customerAtStair = false;
@@ -105,16 +127,9 @@ public sealed class Floor1Orders : MonoBehaviour
             }
         }
 
-        bool playerAtFront = false;
-        bool playerAtStair = false;
-        if (actor)
-        {
-            Vector3 local = floor.InverseTransformPoint(actor.position);
-            playerAtFront = Mathf.Abs(local.x) < 1.3f && local.z < -1.8f && local.z > -4.6f && local.y < 2.4f;
-            playerAtStair = local.x > 2.5f && local.x < 4.8f && Mathf.Abs(local.z + 2.45f) < 1.15f && local.y < 2.4f;
-        }
-        if (door) door.Tick(customerAtFront || playerAtFront, Time.deltaTime);
-        if (stairDoor) stairDoor.Tick(customerAtStair || stairDoor.Latched, Time.deltaTime);
+        bool playerAtFront = Mathf.Abs(p.x) < 1.3f && p.z < -1.8f && p.z > -4.6f;
+        if (door) door.Tick(customerAtFront || playerAtFront, Time.deltaTime, actor.position);
+        if (stairDoor) stairDoor.Tick(customerAtStair || stairDoor.Latched, Time.deltaTime, actor.position);
 
         AdvanceQueue();
         TrySeatFrontGuest();
@@ -124,7 +139,7 @@ public sealed class Floor1Orders : MonoBehaviour
             spawnTimer -= Time.deltaTime;
             if (occupied >= SeatCount)
             {
-                note = "Seats are full. Take an order to welcome the next guest.";
+                note = "All seats full. Take an order to free a seat.";
             }
             else if (spawnTimer <= 0f && active < MaxCustomers && door)
             {
@@ -133,7 +148,7 @@ public sealed class Floor1Orders : MonoBehaviour
             }
         }
 
-        if (actor && use)
+        if (use)
         {
             if (playerAtStair && stairDoor)
             {
@@ -152,7 +167,7 @@ public sealed class Floor1Orders : MonoBehaviour
         }
 
         if (taken >= goal) levelDone = true;
-        RefreshHud();
+        RefreshHud(playerAtStair);
     }
 
     void BeginLevel(int next)
@@ -398,17 +413,31 @@ public sealed class Floor1Orders : MonoBehaviour
         GameObject canvasObject = new GameObject("Floor1 Order HUD");
         canvasObject.transform.SetParent(floor, false);
         Canvas canvas = canvasObject.AddComponent<Canvas>();
-        canvas.renderMode = RenderMode.ScreenSpaceOverlay;
         canvas.sortingOrder = 40;
-        CanvasScaler scaler = canvasObject.AddComponent<CanvasScaler>();
-        scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
-        scaler.referenceResolution = new Vector2(1280f, 720f);
         hudRoot = canvasObject.GetComponent<RectTransform>();
+        if (CafeRig.VR)
+        {
+            canvas.renderMode = RenderMode.WorldSpace;
+            hudRoot.SetParent(Camera.main.transform, false);
+            hudRoot.sizeDelta = new Vector2(430f, 148f);
+            hudRoot.localPosition = new Vector3(0, .3f, .9f);
+            hudRoot.localScale = Vector3.one * .00125f;
+        }
+        else
+        {
+            canvas.renderMode = RenderMode.ScreenSpaceOverlay;
+            CanvasScaler scaler = canvasObject.AddComponent<CanvasScaler>();
+            scaler.uiScaleMode = CanvasScaler.ScaleMode.ScaleWithScreenSize;
+            scaler.referenceResolution = new Vector2(1280f, 720f);
+        }
 
         Image border = MakePanel(canvasObject.transform, "Border", Vector2.zero, new Vector2(430f, 148f), Cream);
-        RectTransform borderRect = border.rectTransform;
-        borderRect.anchorMin = borderRect.anchorMax = borderRect.pivot = new Vector2(0f, 1f);
-        borderRect.anchoredPosition = new Vector2(18f, -18f);
+        if (!CafeRig.VR)
+        {
+            RectTransform borderRect = border.rectTransform;
+            borderRect.anchorMin = borderRect.anchorMax = borderRect.pivot = new Vector2(0f, 1f);
+            borderRect.anchoredPosition = new Vector2(18f, -48f);
+        }
         Image card = MakePanel(border.transform, "Card", Vector2.zero, new Vector2(418f, 136f), Pine);
         hudTitle = MakeLabel(card.transform, "Title", new Vector2(0f, 42f), 22, Gold);
         hudScore = MakeLabel(card.transform, "Score", new Vector2(0f, 12f), 18, Cream);
@@ -421,21 +450,20 @@ public sealed class Floor1Orders : MonoBehaviour
         MakePanel(card.transform, "Track", new Vector2(0f, -58f), new Vector2(360f, 8f), new Color32(63, 94, 83, 255));
         hudMeter = MakePanel(card.transform, "Meter", new Vector2(-180f, -58f), new Vector2(360f, 8f), Gold);
         hudMeter.rectTransform.pivot = new Vector2(0f, 0.5f);
+        if (CafeRig.VR) CafeRig.DrawPanel(hudRoot);
+        canvasObject.SetActive(false);
     }
 
-    void RefreshHud()
+    void RefreshHud(bool playerAtStair)
     {
-        if (!hudRoot || !Camera.main) return;
-        Vector3 local = floor.InverseTransformPoint(Camera.main.transform.position);
-        bool onFloor = local.y > -0.4f && local.y < 3.2f && local.z < 2.6f && local.z > -7.2f;
-        hudRoot.gameObject.SetActive(onFloor);
-        if (!onFloor) return;
         hudTitle.text = "FLOOR 1    /    LEVEL " + level;
         hudScore.text = "Orders  " + taken + " / " + goal + "      Missed  " + missed;
         hudNote.text = note;
-        hudHint.text = levelDone
-            ? (level == 1 ? "Press E or trigger for level 2." : "Press E or trigger to restart.")
-            : "Walk up to a seated guest and press E or the trigger.";
+        string key = CafeRig.VR ? "Trigger" : "E";
+        hudHint.text = key + "    " + (playerAtStair
+            ? (stairDoor.Latched ? "Close stair door" : "Open stair door")
+            : levelDone ? (level == 1 ? "Start level 2" : "Restart")
+            : "Take an order beside a seated guest");
         hudMeter.rectTransform.localScale = new Vector3(goal <= 0 ? 0f : Mathf.Clamp01(taken / (float)goal), 1f, 1f);
     }
 
@@ -587,24 +615,26 @@ public sealed class Floor1Orders : MonoBehaviour
         Transform panel = null;
         foreach (Transform child in root.GetComponentsInChildren<Transform>(true))
             if (child.name == "Sliding panel") panel = child;
-        Renderer[] renderers = (panel ? panel : root).GetComponentsInChildren<Renderer>();
+        if (!panel) return;
+        Renderer[] renderers = panel.GetComponentsInChildren<Renderer>();
         if (renderers.Length == 0) return;
         Bounds bounds = renderers[0].bounds;
         for (int i = 1; i < renderers.Length; i++)
             if (renderers[i].enabled) bounds.Encapsulate(renderers[i].bounds);
         float width = bounds.size.x;
         if (width < 0.2f) return;
-        Vector3 scale = root.localScale;
-        scale.x *= targetWidth / width;
-        root.localScale = scale;
+        // The rotated entrance spans world X but slides on local Z. Keep travel in metres.
+        Vector3 scale = panel.localScale;
+        scale.z *= targetWidth / width;
+        panel.localScale = scale;
     }
 
-    static Floor3SlidingDoor FindStairDoor()
+    Floor3SlidingDoor FindStairDoor()
     {
         Floor3SlidingDoor[] doors = FindObjectsByType<Floor3SlidingDoor>(FindObjectsInactive.Include, FindObjectsSortMode.None);
         for (int i = 0; i < doors.Length; i++)
-            if (doors[i] && doors[i].label == "stair door") return doors[i];
-        return doors.Length > 0 ? doors[0] : null;
+            if (doors[i] && doors[i].label == "stair door" && !doors[i].transform.IsChildOf(floor)) return doors[i];
+        return null;
     }
 
     void BuildPlatform()
@@ -680,15 +710,5 @@ public sealed class Floor1Orders : MonoBehaviour
             material.renderQueue = 3000;
         }
         return material;
-    }
-
-    static bool Pressed()
-    {
-        return Held(XRNode.RightHand) || Held(XRNode.LeftHand);
-    }
-
-    static bool Held(XRNode node)
-    {
-        return InputDevices.GetDeviceAtXRNode(node).TryGetFeatureValue(UnityEngine.XR.CommonUsages.triggerButton, out bool down) && down;
     }
 }
